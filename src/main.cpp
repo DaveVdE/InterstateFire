@@ -1,35 +1,44 @@
 #include <Arduino.h>
-#include <Wire.h>
-#include <SPI.h>
-#include <Adafruit_Protomatter.h> // For RGB matrix
 
-#define WIDTH   64
-#define HEIGHT  32
-#define FIRE_WIDTH  32
-#define FIRE_HEIGHT 65
+// Pimoroni Interstate 75 W (RP2350) with a 128x64 panel, driven by PIO + DMA.
+#include "hub75_pio.h"
+
+#define WIDTH   128
+#define HEIGHT  64
+
+Hub75 matrix(WIDTH, HEIGHT);
+typedef uint32_t pixel_t;
+
+// 1 if the panel is mounted on its side, so the flames rise along the long
+// axis. Set to 0 if it is mounted upright.
+#ifndef FIRE_ROTATED
+#define FIRE_ROTATED 1
+#endif
+
+#if FIRE_ROTATED
+  #define FIRE_WIDTH  HEIGHT
+  #define FIRE_HEIGHT (WIDTH + 1)
+#else
+  #define FIRE_WIDTH  WIDTH
+  #define FIRE_HEIGHT (HEIGHT + 1)
+#endif
 #define MAX_FPS 25
 
-// Remaining pins are the same for all matrix sizes. These values
-// are for MatrixPortal M4. See "simple" example for other boards.
-uint8_t rgbPins[]  = {7, 8, 9, 10, 11, 12};
-uint8_t addrPins[] = {17, 18, 19, 20};
-uint8_t clockPin   = 14;
-uint8_t latchPin   = 15;
-uint8_t oePin      = 16;
-
-Adafruit_Protomatter matrix(
-  WIDTH, 6, 1, rgbPins, sizeof(addrPins), addrPins,
-  clockPin, latchPin, oePin, true);
-
-uint16_t palette[256];
+pixel_t palette[256];
 
 uint8_t fire[FIRE_HEIGHT][FIRE_WIDTH];
 
-uint16_t HSLto565(float H, float S, float V) {
+// Heat retained per row (the sum of four neighbours is scaled by 32/132, i.e.
+// 128/132 of their average). That was tuned for a 64-row fire; for other
+// lengths the per-row retention is rescaled so the flames always reach the
+// same fraction of the panel. Stored as 10-bit fixed point of retention / 4.
+int coolingFactor;
+
+pixel_t HSLtoPixel(float H, float S, float V) {
   float s = S/100;
   float v = V/100;
   float C = s*v;
-  float X = C*(1-abs(fmod(H/60.0, 2)-1));
+  float X = C*(1-fabsf(fmodf(H/60.0, 2)-1));
   float m = v-C;
   float r,g,b;
 
@@ -55,24 +64,22 @@ uint16_t HSLto565(float H, float S, float V) {
   int G = (g+m)*255;
   int B = (b+m)*255;
 
-  return matrix.color565(R, G, B);  
+  return Hub75::colorLinear(R, G, B);  
 }
 
 void setup() {
   // put your setup code here, to run once:
-  ProtomatterStatus status = matrix.begin();
-  if(status != PROTOMATTER_OK) {
-    // DO NOT CONTINUE if matrix setup encountered an error.
-    for(;;);
-  }
+  coolingFactor = (int)(powf(128.0f / 132.0f, 64.0f / (FIRE_HEIGHT - 1)) * 256.0f + 0.5f);
+
+  matrix.begin();
 
   // Calculate palette
   for (int index = 0; index < 128; ++index) {
-    palette[index] = HSLto565(index / 6, 100, (index * 2.0) * 100 / 256);
+    palette[index] = HSLtoPixel(index / 6, 100, (index * 2.0) * 100 / 256);
   }
 
   for (int index = 128; index < 256; ++index) {
-    palette[index] = HSLto565(index / 6, (384 - index) * 100 / 256, 100);
+    palette[index] = HSLtoPixel(index / 6, (384 - index) * 100 / 256, 100);
   }
 
   // Clear buffer
@@ -101,7 +108,9 @@ void loop() {
   for(int x = 0; x < FIRE_WIDTH; x++)
   {
     // Once in a great while, add in a white spot.
-    if (random(100000000) < y * y * y * y / 1000) { // Desperate attempt to bias then to the bottom.
+    // Height is normalised to 64 rows so the density doesn't change with panel size.
+    uint32_t yn = (uint32_t)y * 64 / (FIRE_HEIGHT - 1);
+    if (random(100000000) < (long)(yn * yn * yn * yn / 1000)) { // Desperate attempt to bias then to the bottom.
       fire[y][x] = 255;
     }
     else {
@@ -110,17 +119,21 @@ void loop() {
         + fire[(y + 1) % FIRE_HEIGHT][(x) % FIRE_WIDTH]
         + fire[(y + 1) % FIRE_HEIGHT][(x + 1) % FIRE_WIDTH]
         + fire[(y + 2) % FIRE_HEIGHT][(x) % FIRE_WIDTH])
-        * 32) / 132;
+        * coolingFactor) >> 10;
     }
   }
 
   // Draw fire
-  for (int y = 0; y < matrix.width(); ++y) {
-    for (int x = 0; x < matrix.height(); ++x) {
+  for (int y = 0; y < FIRE_HEIGHT - 1; ++y) {
+    for (int x = 0; x < FIRE_WIDTH; ++x) {
+#if FIRE_ROTATED
       // Things are rotated 90 CCW
-      matrix.drawPixel(y, x, palette[fire[y][x]]);
+      matrix.setPixel(y, x, palette[fire[y][x]]);
+#else
+      matrix.setPixel(x, y, palette[fire[y][x]]);
+#endif
     }
   }
 
-  matrix.show();
+  // No show() needed: the PIO/DMA engine scans the buffer continuously.
 }
