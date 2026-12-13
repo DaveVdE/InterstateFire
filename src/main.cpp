@@ -120,7 +120,8 @@ void loop() {
     // Once in a great while, add in a white spot.
     // Height is normalised to 64 rows so the density doesn't change with panel size.
     uint32_t yn = (uint32_t)y * 64 / (FIRE_HEIGHT - 1);
-    if (random(100000000) < (long)(yn * yn * yn * yn / 1000)) { // Desperate attempt to bias then to the bottom.
+    // The /4000 (rather than /1000) keeps the spark count at 25% of the original.
+    if (random(100000000) < (long)(yn * yn * yn * yn / 4000)) { // Desperate attempt to bias then to the bottom.
       fire[y][x] = 255;
     }
     else {
