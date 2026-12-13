@@ -60,22 +60,32 @@ pixel_t HSLtoPixel(float H, float S, float V) {
   else{
       r = C,g = 0,b = X;
   }
-  int R = (r+m)*255;
-  int G = (g+m)*255;
-  int B = (b+m)*255;
+  // Native 10-bit channels: the panel scans 10 bit planes, so this keeps the
+  // dark end of the palette from collapsing into 8-bit steps.
+  int R = (r+m)*1023 + 0.5f;
+  int G = (g+m)*1023 + 0.5f;
+  int B = (b+m)*1023 + 0.5f;
 
-  return Hub75::colorLinear(R, G, B);  
+  return Hub75::color10(R, G, B);
 }
 
 void setup() {
   // put your setup code here, to run once:
-  coolingFactor = (int)(powf(128.0f / 132.0f, 64.0f / (FIRE_HEIGHT - 1)) * 256.0f + 0.5f);
+  // The >> 10 truncation in the fire update loses about half a unit of heat
+  // per row, so longer fires cool faster than the formula intends. The boost
+  // compensates (tuned for the 129-row rotated layout) while keeping the
+  // ragged, uneven fade-out at the flame tips.
+  coolingFactor = (int)(powf(128.0f / 132.0f, 64.0f / (FIRE_HEIGHT - 1)) * 256.0f + 0.5f) + 2;
 
   matrix.begin();
 
   // Calculate palette
+  // The value ramp is raised to a power (>1) to deepen the darks and
+  // mid-tones for more contrast; it still reaches full value at index 128,
+  // so the hot end of the palette is unchanged. 1.0 = the old linear ramp.
+  const float CONTRAST = 1.7f;
   for (int index = 0; index < 128; ++index) {
-    palette[index] = HSLtoPixel(index / 6, 100, (index * 2.0) * 100 / 256);
+    palette[index] = HSLtoPixel(index / 6, 100, powf(index / 128.0f, CONTRAST) * 100.0f);
   }
 
   for (int index = 128; index < 256; ++index) {

@@ -39,6 +39,14 @@ public:
     return ((uint32_t)b << 22 | (uint32_t)g << 12 | (uint32_t)r << 2);
   }
 
+  // Linear pixel word from native 10-bit channel values (0..1023, clamped).
+  static uint32_t color10(uint r, uint g, uint b) {
+    if (r > 1023) r = 1023;
+    if (g > 1023) g = 1023;
+    if (b > 1023) b = 1023;
+    return ((uint32_t)b << 20) | ((uint32_t)g << 10) | r;
+  }
+
   void setPixel(uint x, uint y, uint32_t c) {
     if (x >= width || y >= height) return;
     // Rows N and N + height/2 are clocked out together, so they sit side by
